@@ -131,6 +131,9 @@ let adminHintShownThisSession = false;
 let sliderDragging = false;
 let opacitySliderDragging = false;
 let altOverride = false;
+let pointerOverCat = false;
+let wheelScaleTarget: number | null = null;
+let wheelScaleTimer: number | null = null;
 let lastKnownLockState: boolean | null = null;
 let syncWin7OverlayFn: ((focusMenu?: boolean) => void) | null = null;
 let tailPickerOpen = false;
@@ -140,6 +143,9 @@ let tailPickerSelection = new Set<string>();
 let tailPickerStatusOverride: string | null = null;
 let resolvedBackendLocale: string | null = null;
 const ARROW_KEY_IDS = new Set(['up', 'down', 'left', 'right']);
+const WHEEL_SCALE_STEP = 0.06;
+const WHEEL_SCALE_MIN = 0.2;
+const WHEEL_SCALE_MAX = 1.5;
 
 let settings: AppSettings = {
   x: null,
@@ -837,6 +843,28 @@ async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
   syncMenuUI();
 }
 
+// Wheel over the cat body resizes it (0.2x-1.5x, 6% per notch).
+// Debounced so fast wheel spins never flood update_settings / window rebuilds.
+function queueWheelScale(delta: number): void {
+  if (!delta || !Number.isFinite(delta)) return;
+  const base = wheelScaleTarget ?? settings.scale;
+  const next = Math.max(
+    WHEEL_SCALE_MIN,
+    Math.min(WHEEL_SCALE_MAX, base + (delta > 0 ? WHEEL_SCALE_STEP : -WHEEL_SCALE_STEP)),
+  );
+  if (Math.abs(next - base) < 1e-4) return;
+  wheelScaleTarget = next;
+  // 2D gets an instant preview; 3D scale is driven by the window resize itself.
+  if (!sliderDragging && !active3d) engine.setRenderScale(next);
+  if (wheelScaleTimer !== null) return;
+  wheelScaleTimer = window.setTimeout(() => {
+    wheelScaleTimer = null;
+    const v = wheelScaleTarget;
+    wheelScaleTarget = null;
+    if (v !== null) void applySettingsPatch({ scale: v });
+  }, 60);
+}
+
 async function copyMcpConfig(): Promise<void> {
   const hint = document.getElementById('mcp-copy-hint');
   try {
@@ -1423,7 +1451,8 @@ async function bootstrap(): Promise<void> {
         else engine.onMouseUp(p.button);
         break;
       case 'mouseWheel':
-        if (active3d && engine3d) engine3d.onMouseWheel();
+        if (pointerOverCat) queueWheelScale(p.delta);
+        else if (active3d && engine3d) engine3d.onMouseWheel();
         else engine.onMouseWheel();
         break;
       case 'privacyTyping':
@@ -1531,6 +1560,7 @@ async function bootstrap(): Promise<void> {
     else engine.onWindowCursor(c.relX, c.relY, c.overCat);
     const interactive = !settings.clickThroughLocked || altOverride;
     const petHover = c.overCat && interactive;
+    pointerOverCat = petHover;
     if (petHover !== lastPetHover) {
       lastPetHover = petHover;
       canvas.classList.toggle('pet-hover', petHover);
