@@ -986,6 +986,7 @@ html.win7-ulw-mode .floating-side-menu {
   top: 4px;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100vw - 8px);
   padding: 3px 8px;
   border-radius: 10px;
