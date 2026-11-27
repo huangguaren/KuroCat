@@ -5675,8 +5675,7 @@ fn linux_configure_display_env() {
     );
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub #[tauri::command]
+#[tauri::command]
 fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -5714,7 +5713,8 @@ fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, h
     }
 }
 
-fn run() {
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
     // Emergency CLI escape hatch: launching with `--unlock` clears click-through lock immediately,
     // even if an existing instance is already running (its storage watcher reloads within 400ms).
     let unlock_requested = std::env::args().any(|a| a == "--unlock");
