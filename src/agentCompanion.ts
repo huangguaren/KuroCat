@@ -316,7 +316,6 @@ export class AgentCompanionController {
   ): void {
     const el = this.bubbleEl;
     if (!el) return;
-    const prefix = source && source !== 'AI' && source !== 'MCP' ? `${source} · ` : '';
     const icon =
       tone === 'working'
         ? '💻'
@@ -330,7 +329,8 @@ export class AgentCompanionController {
                 ? '❌'
                 : '🐾';
     el.dataset.tone = tone;
-    el.textContent = `${icon} ${prefix}${text}`;
+    el.textContent = `${icon} ${text}`;
+    el.title = source ? `${source} · ${text}` : text;
     el.classList.remove('hidden');
   }
 
