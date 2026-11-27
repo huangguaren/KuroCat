@@ -143,7 +143,7 @@ let tailPickerSelection = new Set<string>();
 let tailPickerStatusOverride: string | null = null;
 let resolvedBackendLocale: string | null = null;
 const ARROW_KEY_IDS = new Set(['up', 'down', 'left', 'right']);
-const WHEEL_SCALE_STEP = 0.06;
+const WHEEL_SCALE_STEP = 0.03;
 const WHEEL_SCALE_MIN = 0.2;
 const WHEEL_SCALE_MAX = 1.5;
 
