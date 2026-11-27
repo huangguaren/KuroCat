@@ -2,7 +2,6 @@ import './style.css';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { PhysicalPosition, PhysicalSize } from '@tauri-apps/api/dpi';
 import {
   DEFAULT_TAIL_KEY_IDS,
   KuroCatEngine,
@@ -870,6 +869,21 @@ function clampWheelScale(v: number): number {
   return Math.max(WHEEL_SCALE_MIN, Math.min(WHEEL_SCALE_MAX, v));
 }
 
+// Freeze the canvas backing store for the duration of the gesture. The window
+// still changes size, but the already-rendered bitmap is stretched by CSS, so
+// the compositor never sees a cleared canvas mid-gesture (which was the flash).
+function setWheelPreview(active: boolean): void {
+  if (engine.wheelPreview === active && (!engine3d || engine3d.wheelPreview === active)) {
+    return;
+  }
+  engine.wheelPreview = active;
+  if (engine3d) engine3d.wheelPreview = active;
+  if (!active) {
+    engine.resize();
+    engine3d?.resize();
+  }
+}
+
 // Prepare window geometry while the pointer is already on the cat, so the first
 // wheel notch never waits for two IPC round-trips before it can move.
 function prefetchWheelZoomGeom(): void {
@@ -886,6 +900,7 @@ function queueWheelScale(delta: number): void {
   const base = wheelZoomTarget ?? settings.scale;
   const next = clampWheelScale(base + notch * WHEEL_SCALE_STEP);
   if (Math.abs(next - base) < 1e-4) return;
+  const idle = wheelZoomTarget === null;
   wheelZoomTarget = next;
   wheelZoomReduceMotion = Boolean(wheelReduceMotionQuery?.matches);
   if (wheelZoomCommitTimer !== null) {
@@ -893,13 +908,16 @@ function queueWheelScale(delta: number): void {
     wheelZoomCommitTimer = null;
   }
   if (wheelZoomUnavailable) {
+    setWheelPreview(false);
     void applySettingsPatch({ scale: next });
     return;
   }
+  if (idle) setWheelPreview(true);
   void ensureWheelZoomGeom().then(() => {
     if (wheelZoomUnavailable) {
       const t = wheelZoomTarget;
       wheelZoomTarget = null;
+      setWheelPreview(false);
       if (t !== null) void applySettingsPatch({ scale: t });
       return;
     }
@@ -1001,10 +1019,7 @@ function applyWheelZoomGeometry(scale: number): void {
   }
   wheelZoomApplied = { w: nw, h: nh, x: nx, y: ny };
   wheelZoomBusy = true;
-  void Promise.all([
-    wheelWindow.setSize(new PhysicalSize(nw, nh)),
-    wheelWindow.setPosition(new PhysicalPosition(nx, ny)),
-  ])
+  void invoke('set_window_bounds', { x: nx, y: ny, width: nw, height: nh })
     .catch(() => {
       wheelZoomUnavailable = true;
     })
@@ -1014,6 +1029,7 @@ function applyWheelZoomGeometry(scale: number): void {
         const t = wheelZoomTarget;
         wheelZoomTarget = null;
         wheelZoomGeom = null;
+        setWheelPreview(false);
         if (t !== null) void applySettingsPatch({ scale: t });
         return;
       }
@@ -1032,6 +1048,7 @@ function scheduleWheelZoomCommit(): void {
     wheelZoomGeom = null;
     wheelZoomApplied = { w: 0, h: 0, x: 0, y: 0 };
     wheelZoomValue = 0;
+    setWheelPreview(false);
     if (target !== null) {
       wheelZoomCommitPromise = applySettingsPatch({ scale: target })
         .catch(() => {

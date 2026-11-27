@@ -593,6 +593,9 @@ function createHeadsetMaterial(
 export class KuroCatEngine3D {
   public showKeyBubbles = true;
   public privacyMode = false;
+  // Keep the WebGL drawing buffer fixed during wheel-zoom previews; the CSS
+  // stretch follows the window and avoids a per-frame clear/reallocate flash.
+  public wheelPreview = false;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -2218,6 +2221,7 @@ export class KuroCatEngine3D {
   // ---- Public API ----
 
   public resize(): void {
+    if (this.wheelPreview) return;
     const parent = this.canvas.parentElement;
     const w = Math.max(1, parent ? parent.clientWidth : this.canvas.clientWidth || 640);
     const h = Math.max(1, parent ? parent.clientHeight : this.canvas.clientHeight || 420);

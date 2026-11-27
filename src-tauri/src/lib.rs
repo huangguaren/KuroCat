@@ -5676,7 +5676,45 @@ fn linux_configure_display_env() {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub #[tauri::command]
+fn set_window_bounds(window: tauri::WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+        };
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0
+            as windows_sys::Win32::Foundation::HWND;
+        let ok = unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                x,
+                y,
+                width as i32,
+                height as i32,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+            )
+        };
+        if ok == 0 {
+            return Err("SetWindowPos failed".to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        use tauri::{PhysicalPosition, PhysicalSize};
+        window
+            .set_size(PhysicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_position(PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+fn run() {
     // Emergency CLI escape hatch: launching with `--unlock` clears click-through lock immediately,
     // even if an existing instance is already running (its storage watcher reloads within 400ms).
     let unlock_requested = std::env::args().any(|a| a == "--unlock");
@@ -5993,6 +6031,7 @@ pub fn run() {
             install_update,
             open_release_page,
             quit_app,
+            set_window_bounds,
         ])
         .run(tauri::generate_context!());
 

@@ -253,6 +253,10 @@ export class KuroCatEngine {
 
   public showKeyBubbles = true;
   public privacyMode = false;
+  // While a wheel-zoom gesture is previewing, keep the backing bitmap at the
+  // pre-gesture resolution and let CSS stretch it with the window. Reallocating
+  // the canvas every frame clears it and reads as a flicker.
+  public wheelPreview = false;
   public onAfterRender: (() => void) | null = null;
   public catBreed: CatBreed = 'black';
   public customSkin: ResolvedSkin | null = null;
@@ -1294,6 +1298,10 @@ export class KuroCatEngine {
   }
 
   public resize(): void {
+    if (this.wheelPreview) {
+      this.wakeAction();
+      return;
+    }
     const dpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 1));
     const cssW = Math.max(1, this.embedded ? (this.canvas.clientWidth || 420) : window.innerWidth);
     const cssH = Math.max(1, this.embedded ? (this.canvas.clientHeight || 440) : window.innerHeight);
