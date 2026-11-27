@@ -983,19 +983,26 @@ html.win7-ulw-mode .floating-side-menu {
 /* AI Coding Companion floating status pill (always pointer-events: none so click-through is never affected) */
 .agent-bubble {
   position: fixed;
-  top: 6px;
+  top: 4px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
-  padding: 4px 10px;
-  border-radius: 999px;
+  max-width: calc(100vw - 8px);
+  padding: 3px 8px;
+  border-radius: 10px;
   background: rgba(20, 22, 28, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #f2f4f8;
-  font-size: 11.5px;
+  /* The cat window is physically small when zoomed out (can be <120 CSS px),
+     so the pill must shrink and wrap instead of clipping the status word. */
+  font-size: clamp(9.5px, 4vw, 11.5px);
   font-weight: 600;
-  line-height: 1.3;
-  white-space: nowrap;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
