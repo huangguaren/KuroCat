@@ -142,7 +142,9 @@ let wheelZoomRaf = 0;
 let wheelZoomBusy = false;
 let wheelZoomLastTs = 0;
 let wheelZoomCommitTimer: number | null = null;
+let wheelZoomCommitPromise: Promise<void> | null = null;
 let wheelZoomUnavailable = false;
+let wheelZoomReduceMotion = false;
 let wheelZoomApplied = { w: 0, h: 0, x: 0, y: 0 };
 let lastKnownLockState: boolean | null = null;
 let syncWin7OverlayFn: ((focusMenu?: boolean) => void) | null = null;
@@ -859,7 +861,10 @@ async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
 // window rebuild per notch, which is what made the old version step/jank.
 const wheelWindow = getCurrentWindow();
 const WHEEL_ZOOM_SETTLE = 0.0015;
-const WHEEL_ZOOM_RESIDUAL = 0.78; // 78% of remaining distance per 60Hz frame
+const WHEEL_ZOOM_RESIDUAL = 0.78; // 78% of remaining distance per 60Hz frame (~67ms tau)
+const wheelReduceMotionQuery = window.matchMedia
+  ? window.matchMedia('(prefers-reduced-motion: reduce)')
+  : null;
 
 function clampWheelScale(v: number): number {
   return Math.max(WHEEL_SCALE_MIN, Math.min(WHEEL_SCALE_MAX, v));
@@ -871,6 +876,7 @@ function queueWheelScale(delta: number): void {
   const next = clampWheelScale(base + (delta > 0 ? WHEEL_SCALE_STEP : -WHEEL_SCALE_STEP));
   if (Math.abs(next - base) < 1e-4) return;
   wheelZoomTarget = next;
+  wheelZoomReduceMotion = Boolean(wheelReduceMotionQuery?.matches);
   if (wheelZoomCommitTimer !== null) {
     window.clearTimeout(wheelZoomCommitTimer);
     wheelZoomCommitTimer = null;
@@ -898,6 +904,15 @@ async function ensureWheelZoomGeom(): Promise<void> {
   if (wheelZoomGeomPromise) return wheelZoomGeomPromise;
   wheelZoomGeomPromise = (async () => {
     try {
+      // A deferred commit may still be resizing the window; sampling geometry
+      // before it lands would pair a new scale with stale window dimensions.
+      if (wheelZoomCommitPromise) {
+        try {
+          await wheelZoomCommitPromise;
+        } catch {
+          /* the commit already falls back on its own */
+        }
+      }
       const [size, pos] = await Promise.all([
         wheelWindow.outerSize(),
         wheelWindow.outerPosition(),
@@ -923,12 +938,22 @@ async function ensureWheelZoomGeom(): Promise<void> {
 function stepWheelZoom(ts: number): void {
   wheelZoomRaf = 0;
   if (!wheelZoomGeom || wheelZoomTarget === null) return;
+  if (wheelZoomBusy) {
+    // Keep the value where it is until the in-flight resize lands, so motion
+    // never runs ahead of what is actually on screen.
+    wheelZoomRaf = requestAnimationFrame(stepWheelZoom);
+    return;
+  }
   const dt = wheelZoomLastTs ? Math.max(8, Math.min(50, ts - wheelZoomLastTs)) : 16.7;
   wheelZoomLastTs = ts;
-  const diff = wheelZoomTarget - wheelZoomValue;
-  const k = 1 - Math.pow(WHEEL_ZOOM_RESIDUAL, dt / 16.7);
-  wheelZoomValue += diff * k;
-  if (Math.abs(diff) < WHEEL_ZOOM_SETTLE) wheelZoomValue = wheelZoomTarget;
+  if (wheelZoomReduceMotion) {
+    wheelZoomValue = wheelZoomTarget;
+  } else {
+    const diff = wheelZoomTarget - wheelZoomValue;
+    const k = 1 - Math.pow(WHEEL_ZOOM_RESIDUAL, dt / 16.7);
+    wheelZoomValue += diff * k;
+    if (Math.abs(diff) < WHEEL_ZOOM_SETTLE) wheelZoomValue = wheelZoomTarget;
+  }
   applyWheelZoomGeometry(wheelZoomValue);
   if (wheelZoomValue !== wheelZoomTarget) {
     wheelZoomRaf = requestAnimationFrame(stepWheelZoom);
@@ -996,7 +1021,15 @@ function scheduleWheelZoomCommit(): void {
     wheelZoomGeom = null;
     wheelZoomApplied = { w: 0, h: 0, x: 0, y: 0 };
     wheelZoomValue = 0;
-    if (target !== null) void applySettingsPatch({ scale: target });
+    if (target !== null) {
+      wheelZoomCommitPromise = applySettingsPatch({ scale: target })
+        .catch(() => {
+          /* keep the previewed size even if persistence fails */
+        })
+        .then(() => {
+          wheelZoomCommitPromise = null;
+        });
+    }
   }, 180);
 }
 
