@@ -870,10 +870,21 @@ function clampWheelScale(v: number): number {
   return Math.max(WHEEL_SCALE_MIN, Math.min(WHEEL_SCALE_MAX, v));
 }
 
+// Prepare window geometry while the pointer is already on the cat, so the first
+// wheel notch never waits for two IPC round-trips before it can move.
+function prefetchWheelZoomGeom(): void {
+  if (wheelZoomTarget !== null || wheelZoomUnavailable) return;
+  void ensureWheelZoomGeom();
+}
+
 function queueWheelScale(delta: number): void {
   if (!delta || !Number.isFinite(delta)) return;
+  // Direct manipulation: map wheel distance proportionally (one 120 tick = one
+  // 3% step) instead of treating every event as a full notch. Precision
+  // touchpads then feel continuous rather than over-sensitive.
+  const notch = Math.max(-3, Math.min(3, delta / 120));
   const base = wheelZoomTarget ?? settings.scale;
-  const next = clampWheelScale(base + (delta > 0 ? WHEEL_SCALE_STEP : -WHEEL_SCALE_STEP));
+  const next = clampWheelScale(base + notch * WHEEL_SCALE_STEP);
   if (Math.abs(next - base) < 1e-4) return;
   wheelZoomTarget = next;
   wheelZoomReduceMotion = Boolean(wheelReduceMotionQuery?.matches);
@@ -1473,6 +1484,16 @@ async function bootstrap(): Promise<void> {
     if (prevRenderMode === '2d' && settings.renderMode !== '2d') {
       webgl3dUnavailable = false;
     }
+    if (
+      wheelZoomTarget === null &&
+      wheelZoomGeom &&
+      Math.abs(wheelZoomGeom.baseScale - settings.scale) > 1e-4
+    ) {
+      // Scale changed outside the wheel gesture (menu slider, MCP, tray);
+      // cached geometry no longer matches, so lazy re-sample on next hover.
+      wheelZoomGeom = null;
+      if (pointerOverCat) prefetchWheelZoomGeom();
+    }
     lastKnownLockState = settings.clickThroughLocked;
     syncMenuUI();
     if (prevLock !== null && prevLock !== settings.clickThroughLocked) {
@@ -1601,6 +1622,11 @@ async function bootstrap(): Promise<void> {
       }
       case 'mouseDown':
         agentCompanion.notifyRealUserInput();
+        if (pointerOverCat && wheelZoomTarget === null) {
+          // A press may turn into a window drag; drop cached geometry so the
+          // next wheel samples the post-drag position and size.
+          wheelZoomGeom = null;
+        }
         if (settings.typingSoundEnabled) {
           catAudio.playMouseDown(p.button);
         }
@@ -1617,6 +1643,7 @@ async function bootstrap(): Promise<void> {
         }
         if (active3d && engine3d) engine3d.onMouseUp(p.button);
         else engine.onMouseUp(p.button);
+        if (pointerOverCat && wheelZoomTarget === null) prefetchWheelZoomGeom();
         break;
       case 'mouseWheel':
         if (pointerOverCat) queueWheelScale(p.delta);
@@ -1734,6 +1761,7 @@ async function bootstrap(): Promise<void> {
       lastPetHover = petHover;
       canvas.classList.toggle('pet-hover', petHover);
       canvas3d.classList.toggle('pet-hover', petHover);
+      if (petHover) prefetchWheelZoomGeom();
     }
   });
 
