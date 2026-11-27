@@ -2,6 +2,7 @@ import './style.css';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { PhysicalPosition, PhysicalSize } from '@tauri-apps/api/dpi';
 import {
   DEFAULT_TAIL_KEY_IDS,
   KuroCatEngine,
@@ -132,8 +133,17 @@ let sliderDragging = false;
 let opacitySliderDragging = false;
 let altOverride = false;
 let pointerOverCat = false;
-let wheelScaleTarget: number | null = null;
-let wheelScaleTimer: number | null = null;
+let peekEdge: PeekEdge = 'none';
+let wheelZoomGeom: { baseScale: number; w: number; h: number; x: number; y: number } | null = null;
+let wheelZoomGeomPromise: Promise<void> | null = null;
+let wheelZoomTarget: number | null = null;
+let wheelZoomValue = 0;
+let wheelZoomRaf = 0;
+let wheelZoomBusy = false;
+let wheelZoomLastTs = 0;
+let wheelZoomCommitTimer: number | null = null;
+let wheelZoomUnavailable = false;
+let wheelZoomApplied = { w: 0, h: 0, x: 0, y: 0 };
 let lastKnownLockState: boolean | null = null;
 let syncWin7OverlayFn: ((focusMenu?: boolean) => void) | null = null;
 let tailPickerOpen = false;
@@ -843,26 +853,151 @@ async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
   syncMenuUI();
 }
 
-// Wheel over the cat body resizes it (0.2x-1.5x, 6% per notch).
-// Debounced so fast wheel spins never flood update_settings / window rebuilds.
+// Smooth wheel zoom (Apple fluid-interface style): the window is resized directly
+// at display refresh rate while the gesture is active, and the value is persisted
+// to settings only once the gesture settles. This avoids a disk write + full
+// window rebuild per notch, which is what made the old version step/jank.
+const wheelWindow = getCurrentWindow();
+const WHEEL_ZOOM_SETTLE = 0.0015;
+const WHEEL_ZOOM_RESIDUAL = 0.78; // 78% of remaining distance per 60Hz frame
+
+function clampWheelScale(v: number): number {
+  return Math.max(WHEEL_SCALE_MIN, Math.min(WHEEL_SCALE_MAX, v));
+}
+
 function queueWheelScale(delta: number): void {
   if (!delta || !Number.isFinite(delta)) return;
-  const base = wheelScaleTarget ?? settings.scale;
-  const next = Math.max(
-    WHEEL_SCALE_MIN,
-    Math.min(WHEEL_SCALE_MAX, base + (delta > 0 ? WHEEL_SCALE_STEP : -WHEEL_SCALE_STEP)),
-  );
+  const base = wheelZoomTarget ?? settings.scale;
+  const next = clampWheelScale(base + (delta > 0 ? WHEEL_SCALE_STEP : -WHEEL_SCALE_STEP));
   if (Math.abs(next - base) < 1e-4) return;
-  wheelScaleTarget = next;
-  // 2D gets an instant preview; 3D scale is driven by the window resize itself.
-  if (!sliderDragging && !active3d) engine.setRenderScale(next);
-  if (wheelScaleTimer !== null) return;
-  wheelScaleTimer = window.setTimeout(() => {
-    wheelScaleTimer = null;
-    const v = wheelScaleTarget;
-    wheelScaleTarget = null;
-    if (v !== null) void applySettingsPatch({ scale: v });
-  }, 60);
+  wheelZoomTarget = next;
+  if (wheelZoomCommitTimer !== null) {
+    window.clearTimeout(wheelZoomCommitTimer);
+    wheelZoomCommitTimer = null;
+  }
+  if (wheelZoomUnavailable) {
+    void applySettingsPatch({ scale: next });
+    return;
+  }
+  void ensureWheelZoomGeom().then(() => {
+    if (wheelZoomUnavailable) {
+      const t = wheelZoomTarget;
+      wheelZoomTarget = null;
+      if (t !== null) void applySettingsPatch({ scale: t });
+      return;
+    }
+    if (!wheelZoomRaf) {
+      wheelZoomLastTs = 0;
+      wheelZoomRaf = requestAnimationFrame(stepWheelZoom);
+    }
+  });
+}
+
+async function ensureWheelZoomGeom(): Promise<void> {
+  if (wheelZoomGeom || wheelZoomUnavailable) return;
+  if (wheelZoomGeomPromise) return wheelZoomGeomPromise;
+  wheelZoomGeomPromise = (async () => {
+    try {
+      const [size, pos] = await Promise.all([
+        wheelWindow.outerSize(),
+        wheelWindow.outerPosition(),
+      ]);
+      wheelZoomGeom = {
+        baseScale: settings.scale,
+        w: size.width,
+        h: size.height,
+        x: pos.x,
+        y: pos.y,
+      };
+      wheelZoomValue = settings.scale;
+      wheelZoomApplied = { w: 0, h: 0, x: 0, y: 0 };
+    } catch {
+      wheelZoomUnavailable = true;
+    } finally {
+      wheelZoomGeomPromise = null;
+    }
+  })();
+  return wheelZoomGeomPromise ?? Promise.resolve();
+}
+
+function stepWheelZoom(ts: number): void {
+  wheelZoomRaf = 0;
+  if (!wheelZoomGeom || wheelZoomTarget === null) return;
+  const dt = wheelZoomLastTs ? Math.max(8, Math.min(50, ts - wheelZoomLastTs)) : 16.7;
+  wheelZoomLastTs = ts;
+  const diff = wheelZoomTarget - wheelZoomValue;
+  const k = 1 - Math.pow(WHEEL_ZOOM_RESIDUAL, dt / 16.7);
+  wheelZoomValue += diff * k;
+  if (Math.abs(diff) < WHEEL_ZOOM_SETTLE) wheelZoomValue = wheelZoomTarget;
+  applyWheelZoomGeometry(wheelZoomValue);
+  if (wheelZoomValue !== wheelZoomTarget) {
+    wheelZoomRaf = requestAnimationFrame(stepWheelZoom);
+  } else {
+    scheduleWheelZoomCommit();
+  }
+}
+
+function applyWheelZoomGeometry(scale: number): void {
+  const g = wheelZoomGeom;
+  if (!g || wheelZoomBusy || wheelZoomUnavailable) return;
+  const ratio = scale / g.baseScale;
+  const nw = Math.max(1, Math.round(g.w * ratio));
+  const nh = Math.max(1, Math.round(g.h * ratio));
+  let nx: number;
+  let ny: number;
+  if (peekEdge === 'left') {
+    nx = g.x;
+    ny = g.y + Math.round((g.h - nh) / 2);
+  } else if (peekEdge === 'right') {
+    nx = g.x + g.w - nw;
+    ny = g.y + Math.round((g.h - nh) / 2);
+  } else {
+    nx = g.x + g.w - nw;
+    ny = g.y + g.h - nh;
+  }
+  if (
+    nw === wheelZoomApplied.w &&
+    nh === wheelZoomApplied.h &&
+    nx === wheelZoomApplied.x &&
+    ny === wheelZoomApplied.y
+  ) {
+    return;
+  }
+  wheelZoomApplied = { w: nw, h: nh, x: nx, y: ny };
+  wheelZoomBusy = true;
+  void Promise.all([
+    wheelWindow.setSize(new PhysicalSize(nw, nh)),
+    wheelWindow.setPosition(new PhysicalPosition(nx, ny)),
+  ])
+    .catch(() => {
+      wheelZoomUnavailable = true;
+    })
+    .finally(() => {
+      wheelZoomBusy = false;
+      if (wheelZoomUnavailable) {
+        const t = wheelZoomTarget;
+        wheelZoomTarget = null;
+        wheelZoomGeom = null;
+        if (t !== null) void applySettingsPatch({ scale: t });
+        return;
+      }
+      if (!wheelZoomRaf && wheelZoomTarget !== null && wheelZoomValue !== wheelZoomTarget) {
+        wheelZoomRaf = requestAnimationFrame(stepWheelZoom);
+      }
+    });
+}
+
+function scheduleWheelZoomCommit(): void {
+  if (wheelZoomCommitTimer !== null) window.clearTimeout(wheelZoomCommitTimer);
+  wheelZoomCommitTimer = window.setTimeout(() => {
+    wheelZoomCommitTimer = null;
+    const target = wheelZoomTarget;
+    wheelZoomTarget = null;
+    wheelZoomGeom = null;
+    wheelZoomApplied = { w: 0, h: 0, x: 0, y: 0 };
+    wheelZoomValue = 0;
+    if (target !== null) void applySettingsPatch({ scale: target });
+  }, 180);
 }
 
 async function copyMcpConfig(): Promise<void> {
@@ -1476,6 +1611,7 @@ async function bootstrap(): Promise<void> {
   await listen<string>('kuro-peek-edge', (ev) => {
     const raw = ev.payload;
     const edge: PeekEdge = raw === 'left' || raw === 'right' ? raw : 'none';
+    peekEdge = edge;
     engine.setPeekEdge(edge);
     engine3d?.setPeekEdge(edge);
   });
