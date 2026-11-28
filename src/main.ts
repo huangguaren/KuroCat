@@ -19,7 +19,9 @@ import {
   type KeyboardLayoutId,
   type KeySpec,
 } from './keyboardLayout';
-import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
+import type { CollarColorId } from './catEngine3d';
+import type { LovebirdEngine } from './lovebird/LovebirdEngine';
+import type { LovebirdStyle } from './lovebird/actionRouter';
 import {
   applyDomTranslations,
   isMacPlatform,
@@ -30,7 +32,7 @@ import {
   t,
 } from './i18n';
 
-type DesktopRenderMode = '2d' | '3d';
+type DesktopRenderMode = LovebirdStyle;
 type HeadphoneMode = 'auto' | 'on' | 'off';
 
 interface AppSettings {
@@ -169,7 +171,7 @@ let settings: AppSettings = {
   soundEnabled: true,
   typingSoundEnabled: false,
   autostart: false,
-  catBreed: 'black',
+  catBreed: 'blue-lovebird',
   mcpEnabled: true,
   mcpPort: 27420,
   keyboardLayout: '65',
@@ -223,7 +225,7 @@ engine.onDeepSleep = () => {
 };
 
 // Lazy-loaded Three.js 3D engine (NEVER imported when user stays in 2D mode -> +0 MB overhead!)
-let engine3d: KuroCatEngine3D | null = null;
+let engine3d: LovebirdEngine | null = null;
 let loading3dPromise: Promise<void> | null = null;
 let dispose3dTimer: number | null = null;
 const IDLE_3D_DISPOSE_MS = 8000;
@@ -343,45 +345,28 @@ function shouldWearHeadphonesNow(): boolean {
 }
 
 function wants3DNow(): boolean {
-  return (
-    settings.renderMode !== '2d' &&
-    settings.catBreed !== 'dafeiyu' &&
-    !tailPickerOpen &&
-    !isWin7Ulw &&
-    !webgl3dUnavailable
-  );
+  // Every bird appearance shares one WebGL engine, including the flat 2D style.
+  // This keeps action state alive while switching appearance and avoids a cat fallback.
+  return !isWin7Ulw && !webgl3dUnavailable;
 }
 
 function syncEngine3DState(): void {
   if (!engine3d) return;
-  const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
   const kbLayout: KeyboardLayoutId = settings.keyboardLayout === '108' ? '108' : '65';
   const kbOrient: KeyboardOrientation = settings.keyboardOrientation === 'viewer' ? 'viewer' : 'cat';
-  const tailMode: TailKeyMode =
+  const peckMode: TailKeyMode =
     settings.tailKeyMode === 'custom' ||
     settings.tailKeyMode === 'edge' ||
     settings.tailKeyMode === 'off'
       ? settings.tailKeyMode
       : 'smart';
-  const tailIds = Array.isArray(settings.tailKeyIds) ? settings.tailKeyIds : [...DEFAULT_TAIL_KEY_IDS];
-  const collar: CollarColorId =
-    settings.collarColor === 'red' ||
-    settings.collarColor === 'blue' ||
-    settings.collarColor === 'pink' ||
-    settings.collarColor === 'green'
-      ? settings.collarColor
-      : 'none';
+  const peckIds = Array.isArray(settings.tailKeyIds) ? settings.tailKeyIds : [...DEFAULT_TAIL_KEY_IDS];
 
   engine3d.showKeyBubbles = settings.showKeyBubbles;
-  engine3d.setRenderStyle('3d');
-  if (activeCat) {
-    engine3d.setCatSkin(activeCat);
-  }
-  engine3d.setCollar(collar);
-  engine3d.setHeadphones(shouldWearHeadphonesNow());
+  engine3d.setRenderStyle(settings.renderMode ?? '3d');
   engine3d.setGameActive(gameActive);
   engine3d.setKeyboardConfig(kbLayout, kbOrient);
-  engine3d.setTailKeyConfig(tailMode, tailIds);
+  engine3d.setTailKeyConfig(peckMode, peckIds);
   engine3d.setPrivacyMode(privacyActive);
   engine3d.setFpsCap(settings.fpsCap === 30 ? 30 : 0);
   engine3d.setPeekEdge(engine.getPeekEdge());
@@ -427,12 +412,12 @@ function activateRenderEngine(): void {
     if (canvas3dDirty) {
       replaceCanvas3d();
     }
-    loading3dPromise = import('./catEngine3d')
-      .then(({ KuroCatEngine3D }) => {
+    loading3dPromise = import('./lovebird/LovebirdEngine')
+      .then(({ LovebirdEngine }) => {
         if (canvas3dDirty) {
           replaceCanvas3d();
         }
-        const created = new KuroCatEngine3D(canvas3d, { embedded: false });
+        const created = new LovebirdEngine(canvas3d, { embedded: false });
         if (created.isContextLost()) {
           created.dispose();
           replaceCanvas3d();
@@ -481,18 +466,13 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
 function renderBreedPills(): void {
   if (!breedPillsEl) return;
   breedPillsEl.innerHTML = '';
-  for (const cat of catList) {
-    const btn = document.createElement('button');
-    btn.className = 'breed-pill';
-    btn.dataset.breed = cat.id;
-    const label = formatBreedPillLabel(cat);
-    btn.textContent = label;
-    btn.title = label;
-    const accent = cat.accentColor || (cat.id === 'ragdoll' ? '#7ac7ff' : '#c8f538');
-    btn.style.setProperty('--pill-accent', accent);
-    btn.classList.toggle('active', cat.id === settings.catBreed);
-    breedPillsEl.appendChild(btn);
-  }
+  const btn = document.createElement('button');
+  btn.className = 'breed-pill active';
+  btn.dataset.breed = 'blue-lovebird';
+  btn.textContent = '🐦 蓝色牡丹鹦鹉';
+  btn.title = '根据上传的蓝色牡丹鹦鹉照片制作';
+  btn.style.setProperty('--pill-accent', '#79c9e6');
+  breedPillsEl.appendChild(btn);
 }
 
 function updateScaleSliderVisual(scaleVal: number): void {
@@ -608,7 +588,8 @@ function syncMenuUI(): void {
   const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
   renderBreedPills();
 
-  const renderMode: DesktopRenderMode = settings.renderMode === '2d' ? '2d' : '3d';
+  const renderMode: DesktopRenderMode =
+    settings.renderMode === '2d' || settings.renderMode === 'realistic3d' ? settings.renderMode : '3d';
   const collarColor: CollarColorId =
     settings.collarColor === 'red' ||
     settings.collarColor === 'blue' ||
@@ -624,11 +605,11 @@ function syncMenuUI(): void {
   });
   const renderModeRowEl = document.getElementById('render-mode-row');
   if (renderModeRowEl) {
-    renderModeRowEl.classList.toggle('hidden', settings.catBreed === 'dafeiyu');
+    renderModeRowEl.classList.remove('hidden');
   }
   const collarRowEl = document.getElementById('collar-row');
   if (collarRowEl) {
-    collarRowEl.classList.toggle('hidden', renderMode === '2d' || settings.catBreed === 'dafeiyu');
+    collarRowEl.classList.add('hidden');
   }
 
   const headphoneMode: HeadphoneMode =
@@ -640,13 +621,13 @@ function syncMenuUI(): void {
   });
   const headphoneRowEl = document.getElementById('headphone-row');
   if (headphoneRowEl) {
-    headphoneRowEl.classList.toggle('hidden', settings.catBreed === 'dafeiyu');
+    headphoneRowEl.classList.add('hidden');
   }
 
   const headerEl = document.getElementById('menu-header');
-  if (headerEl && activeCat) {
-    headerEl.textContent = formatHeaderCatName(activeCat);
-    headerEl.style.color = activeCat.accentColor || '#c8f538';
+  if (headerEl) {
+    headerEl.textContent = '🐦 蓝色牡丹鹦鹉';
+    headerEl.style.color = '#79c9e6';
   }
 
   const updateLabelEl = document.getElementById('update-btn-label');
@@ -691,7 +672,9 @@ function syncTailPickerBounds(): void {
   void invoke('set_tail_picker_bounds', {
     bounds: {
       toolbar: normalized(tailPickerBarEl.getBoundingClientRect()),
-      keyboard: normalized(engine.getKeyboardClientBounds()),
+      keyboard: normalized(
+        active3d && engine3d ? engine3d.getKeyboardClientBounds() : engine.getKeyboardClientBounds(),
+      ),
       closeButton: normalized(btnTailCancelEl.getBoundingClientRect()),
     },
   });
@@ -701,12 +684,13 @@ function syncTailPickerSelection(): void {
   const layout = getKeyboardLayout(settings.keyboardLayout);
   const visibleCount = layout.keys.filter(({ id }) => tailPickerSelection.has(id)).length;
   tailPickerTitleEl.textContent =
-    tailPickerStatusOverride ?? t('toast.tail_picker_hint', { count: visibleCount });
+    tailPickerStatusOverride ?? `已选 ${visibleCount} 个嘴啄键 · 点击键帽切换`;
   for (const button of tailPresetButtons) {
     const presetKeys = getTailPresetKeys(button.dataset.tailpreset ?? '', layout);
     button.setAttribute('aria-pressed', String(isTailPresetSelected(presetKeys)));
   }
-  engine.setTailPickerActive(true, tailPickerSelection);
+  if (active3d && engine3d) engine3d.setTailPickerActive(true, tailPickerSelection);
+  else engine.setTailPickerActive(true, tailPickerSelection);
   syncTailPickerBounds();
 }
 
@@ -766,7 +750,8 @@ function closeTailPicker(): void {
   tailPickerSelection.clear();
   tailPickerBarEl.classList.add('hidden');
   canvas.classList.remove('tail-key-hover');
-  engine.setTailPickerActive(false);
+  if (active3d && engine3d) engine3d.setTailPickerActive(false);
+  else engine.setTailPickerActive(false);
   syncTailPickerBounds();
   activateRenderEngine();
   syncWin7OverlayFn?.(false);
@@ -842,7 +827,7 @@ async function confirmTailPicker(): Promise<void> {
 }
 
 async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
-  if (patch.renderMode === '3d') {
+  if (patch.renderMode) {
     webgl3dUnavailable = false;
   }
   const seq = ++settingsPatchSeq;
@@ -1498,7 +1483,7 @@ async function bootstrap(): Promise<void> {
     const prevLock = lastKnownLockState;
     const prevRenderMode = settings.renderMode;
     settings = ev.payload;
-    if (prevRenderMode === '2d' && settings.renderMode !== '2d') {
+    if (prevRenderMode !== settings.renderMode) {
       webgl3dUnavailable = false;
     }
     if (
@@ -1735,7 +1720,6 @@ async function bootstrap(): Promise<void> {
     engine.setGameActive(gameActive);
     engine3d?.setGameActive(gameActive);
     engine.setHeadphones(wearNow);
-    engine3d?.setHeadphones(wearNow);
   } catch {
     // non-Tauri or older backend
   }
@@ -1746,7 +1730,6 @@ async function bootstrap(): Promise<void> {
     engine.setGameActive(gameActive);
     engine3d?.setGameActive(gameActive);
     engine.setHeadphones(wearNow);
-    engine3d?.setHeadphones(wearNow);
 
     if (
       isWindowsPlatform() &&
@@ -1782,18 +1765,27 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  canvas.addEventListener('mousemove', (e) => {
+  const handleTailPickerMove = (e: MouseEvent) => {
     if (!tailPickerOpen) return;
-    const hit = engine.hitTestKeyAtClientPoint(e.clientX, e.clientY);
-    engine.setTailPickerHover(hit ? hit.id : null);
+    const hit = active3d && engine3d
+      ? engine3d.hitTestKeyAtClientPoint(e.clientX, e.clientY)
+      : engine.hitTestKeyAtClientPoint(e.clientX, e.clientY);
+    if (active3d && engine3d) engine3d.setTailPickerHover(hit?.id ?? '');
+    else engine.setTailPickerHover(hit ? hit.id : null);
     canvas.classList.toggle('tail-key-hover', Boolean(hit));
-  });
-
-  canvas.addEventListener('mouseleave', () => {
+    canvas3d.classList.toggle('tail-key-hover', Boolean(hit));
+  };
+  const handleTailPickerLeave = () => {
     if (!tailPickerOpen) return;
-    engine.setTailPickerHover(null);
+    if (active3d && engine3d) engine3d.setTailPickerHover('');
+    else engine.setTailPickerHover(null);
     canvas.classList.remove('tail-key-hover');
-  });
+    canvas3d.classList.remove('tail-key-hover');
+  };
+  canvas.addEventListener('mousemove', handleTailPickerMove);
+  canvas3d.addEventListener('mousemove', handleTailPickerMove);
+  canvas.addEventListener('mouseleave', handleTailPickerLeave);
+  canvas3d.addEventListener('mouseleave', handleTailPickerLeave);
 
   // Left-click: quick tap (< 4px / < 220ms) pokes nose/tail/chin/head; drag >= 4px enters scruffed drag mode!
   const usesNativeDrag = isWindowsPlatform() || isMacPlatform();
@@ -1894,7 +1886,9 @@ async function bootstrap(): Promise<void> {
     if (e.button !== 0) return;
     closeContextMenu();
     if (tailPickerOpen) {
-      const hit = engine.hitTestKeyAtClientPoint(e.clientX, e.clientY);
+      const hit = active3d && engine3d
+        ? engine3d.hitTestKeyAtClientPoint(e.clientX, e.clientY)
+        : engine.hitTestKeyAtClientPoint(e.clientX, e.clientY);
       if (hit) {
         e.preventDefault();
         e.stopPropagation();
@@ -2044,7 +2038,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const renderModeAttr = target.dataset.rendermode;
-    if (renderModeAttr === '2d' || renderModeAttr === '3d') {
+    if (renderModeAttr === '2d' || renderModeAttr === '3d' || renderModeAttr === 'realistic3d') {
       void applySettingsPatch({ renderMode: renderModeAttr });
       return;
     }

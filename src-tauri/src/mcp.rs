@@ -24,7 +24,7 @@ pub struct AgentCompanionEvent {
     /// "working" | "thinking" | "waiting" | "done" | "error" | "idle"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// "happy" | "pet" | "angry" | "curious" | "sleep" | "wake" | "tail_pat"
+    /// "happy" | "pet" | "angry" | "curious" | "sleep" | "wake" | "beak_peck" (legacy: "tail_pat")
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,7 +92,8 @@ fn normalize_action(raw: &str) -> Option<&'static str> {
         "curious" | "alert" | "look" => Some("curious"),
         "sleep" | "nap" | "zzz" => Some("sleep"),
         "wake" | "wakeup" => Some("wake"),
-        "tail_pat" | "tail" | "slap" => Some("tail_pat"),
+        "beak_peck" | "beak" | "peck" => Some("beak_peck"),
+        "tail_pat" | "tail" | "slap" => Some("beak_peck"),
         _ => None,
     }
 }
@@ -751,7 +752,7 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "catBreed": { "type": "string" },
-                    "renderMode": { "type": "string", "enum": ["2d", "3d"], "description": "Visual engine mode: '2d' or '3d'." },
+                    "renderMode": { "type": "string", "enum": ["2d", "3d", "realistic3d"], "description": "Lovebird appearance: flat 2D cartoon, plush 3D, or semi-realistic 3D." },
                     "collarColor": { "type": "string", "enum": ["none", "red", "blue", "pink", "green"], "description": "Optional 3D collar & gold bell color." },
                     "headphoneMode": { "type": "string", "enum": ["auto", "on", "off"], "description": "Gaming headset mode." },
                     "scale": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
@@ -810,7 +811,7 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["happy", "pet", "angry", "curious", "sleep", "wake", "tail_pat"],
+                        "enum": ["happy", "pet", "angry", "curious", "sleep", "wake", "beak_peck", "tail_pat"],
                         "description": "Expression or animation to play immediately."
                     },
                     "text": { "type": "string", "description": "Optional floating bubble message to show with the action." },
@@ -1101,7 +1102,7 @@ fn execute_tool(
                 Some("MCP")
             };
             let Some(ev) = parse_hook_payload(args, default_src, None, None) else {
-                return err_text("Invalid 'action'. Expected one of: happy, pet, angry, curious, sleep, wake, tail_pat.");
+                return err_text("Invalid 'action'. Expected one of: happy, pet, angry, curious, sleep, wake, beak_peck (or legacy tail_pat).");
             };
             on_agent_event(ev.clone());
             ok_text(json!({

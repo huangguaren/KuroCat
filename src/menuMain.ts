@@ -7,7 +7,6 @@ import type { KeyboardLayoutId } from './keyboardLayout';
 import {
   applyDomTranslations,
   isMacPlatform,
-  localizeBreedName,
   normalizeLanguageSetting,
   setActiveLocale,
   t,
@@ -38,7 +37,7 @@ interface AppSettings {
   liveCaptureEnabled?: boolean;
   liveChromaColor?: 'blue' | 'green' | 'magenta';
   liveHidePet?: boolean;
-  renderMode?: '2d' | '3d';
+  renderMode?: '2d' | '3d' | 'realistic3d';
   collarColor?: 'none' | 'red' | 'blue' | 'pink' | 'green';
   headphoneMode?: 'auto' | 'on' | 'off';
   fpsCap?: number;
@@ -139,24 +138,6 @@ const liveCardBodyEl = document.getElementById('live-card-body') as HTMLDivEleme
 const btnCheckUpdateEl = document.getElementById('btn-check-update') as HTMLButtonElement | null;
 const lockKbdEl = document.getElementById('lock-kbd') as HTMLElement | null;
 
-function formatBreedPillLabel(cat: CatSkinConfig): string {
-  const displayName = localizeBreedName(cat.id, cat.name, cat.builtin);
-  if (cat.emoji) {
-    return displayName.startsWith(cat.emoji) ? displayName : `${cat.emoji} ${displayName}`;
-  }
-  return `🐱 ${displayName}`;
-}
-
-function formatHeaderCatName(cat: CatSkinConfig): string {
-  const emoji = cat.emoji || '🐱';
-  const displayName = localizeBreedName(cat.id, cat.name, cat.builtin);
-  const bareName =
-    cat.emoji && displayName.startsWith(cat.emoji)
-      ? displayName.slice(cat.emoji.length).trimStart()
-      : displayName;
-  return `${emoji} KuroCat · ${bareName}`;
-}
-
 function switchTab(nextTab: MenuTabId): void {
   activeTab = nextTab;
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
@@ -225,19 +206,14 @@ function updateOpacitySliderVisual(opacityVal: number | undefined): void {
 function renderBreedPills(): void {
   if (!breedPillsEl) return;
   breedPillsEl.innerHTML = '';
-  for (const cat of catList) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'breed-pill';
-    btn.dataset.breed = cat.id;
-    const label = formatBreedPillLabel(cat);
-    btn.textContent = label;
-    btn.title = label;
-    const accent = cat.accentColor || (cat.id === 'ragdoll' ? '#7ac7ff' : '#c8f538');
-    btn.style.setProperty('--pill-accent', accent);
-    btn.classList.toggle('active', cat.id === settings.catBreed);
-    breedPillsEl.appendChild(btn);
-  }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'breed-pill active';
+  btn.dataset.breed = 'blue-lovebird';
+  btn.textContent = '🐦 蓝色牡丹鹦鹉';
+  btn.title = '根据用户照片建模的蓝色牡丹鹦鹉';
+  btn.style.setProperty('--pill-accent', '#65c8ef');
+  breedPillsEl.appendChild(btn);
 }
 
 function setToggleSwitch(id: string, on: boolean): void {
@@ -378,7 +354,10 @@ function syncUI(): void {
     btn.classList.toggle('active', btn.dataset.tailmode === tailMode);
   });
   if (tailModeBadgeEl) {
-    tailModeBadgeEl.textContent = t(`menu.tail_badge_${tailMode}`);
+    if (tailMode === 'smart') tailModeBadgeEl.textContent = 'Enter / Space 喙啄';
+    else if (tailMode === 'custom') tailModeBadgeEl.textContent = '自定义喙啄';
+    else if (tailMode === 'edge') tailModeBadgeEl.textContent = '边缘键喙啄';
+    else tailModeBadgeEl.textContent = '仅双脚打字';
   }
   if (tailKeysCountEl) {
     tailKeysCountEl.textContent = t('menu.tail_keys_count', { count: tailIds.length });
@@ -387,10 +366,10 @@ function syncUI(): void {
     btnOpenTailPickerEl.classList.toggle('hidden', tailMode !== 'custom');
   }
 
-  const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
   renderBreedPills();
 
-  const renderMode = settings.renderMode === '2d' ? '2d' : '3d';
+  const renderMode =
+    settings.renderMode === '2d' || settings.renderMode === 'realistic3d' ? settings.renderMode : '3d';
   const collarColor =
     settings.collarColor === 'red' ||
     settings.collarColor === 'blue' ||
@@ -407,7 +386,7 @@ function syncUI(): void {
     btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
   });
 
-  const isDafeiyu = settings.catBreed === 'dafeiyu';
+  const isDafeiyu = false;
   const styleCardEl = document.getElementById('style-card');
   if (styleCardEl) {
     styleCardEl.classList.toggle('hidden', isDafeiyu);
@@ -418,7 +397,7 @@ function syncUI(): void {
   }
   const collarRowEl = document.getElementById('collar-row');
   if (collarRowEl) {
-    collarRowEl.classList.toggle('hidden', renderMode === '2d' || isDafeiyu);
+    collarRowEl.classList.add('hidden');
   }
 
   const headphoneMode =
@@ -430,13 +409,13 @@ function syncUI(): void {
   });
   const headphoneRowEl = document.getElementById('headphone-row');
   if (headphoneRowEl) {
-    headphoneRowEl.classList.toggle('hidden', isDafeiyu);
+    headphoneRowEl.classList.add('hidden');
   }
 
   const headerEl = document.getElementById('menu-header');
-  if (headerEl && activeCat) {
-    headerEl.textContent = formatHeaderCatName(activeCat);
-    headerEl.style.color = activeCat.accentColor || '#c8f538';
+  if (headerEl) {
+    headerEl.textContent = '🐦 KuroCat · 蓝色牡丹鹦鹉';
+    headerEl.style.color = '#65c8ef';
   }
 
   if (!updateBusy) {
@@ -649,7 +628,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const renderModeAttr = target.dataset.rendermode;
-      if (renderModeAttr === '2d' || renderModeAttr === '3d') {
+      if (renderModeAttr === '2d' || renderModeAttr === '3d' || renderModeAttr === 'realistic3d') {
         void applySettingsPatch({ renderMode: renderModeAttr });
         return;
       }

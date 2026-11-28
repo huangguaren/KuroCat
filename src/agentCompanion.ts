@@ -8,7 +8,8 @@ export type AgentActionKind =
   | 'curious'
   | 'sleep'
   | 'wake'
-  | 'tail_pat';
+  | 'tail_pat'
+  | 'beak_peck';
 
 export interface AgentCompanionEvent {
   kind: 'status' | 'action' | 'bubble';
@@ -32,6 +33,7 @@ export interface AgentCompanionTarget {
   triggerHappyDemo?(duration?: number): void;
   triggerWakeDemo?(): void;
   triggerTailPatDemo?(): void;
+  triggerBeakPeckDemo?(): void;
 }
 
 // Natural coding keystroke VKs (home-row letters, symbols, space, enter, backspace)
@@ -223,8 +225,11 @@ export class AgentCompanionController {
           target.triggerCuriousDemo(is3d ? 1.5 : 1500);
         }
         break;
+      case 'beak_peck':
       case 'tail_pat':
-        if (target.triggerTailPatDemo) {
+        if (target.triggerBeakPeckDemo) {
+          target.triggerBeakPeckDemo();
+        } else if (target.triggerTailPatDemo) {
           target.triggerTailPatDemo();
         } else {
           target.onKeyDown(0x0d, false);
